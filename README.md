@@ -57,6 +57,7 @@ statistics costs no tokens.
 | `usdPerMillionTokens` | 0.28 | USD per million input tokens, shown beside the CNY figure |
 | `denialTokenCost` | 40 | Tokens the denial prompt itself costs, subtracted from each save |
 | `fallbackContextTokens` | 8000 | Context size assumed when the real one cannot be measured |
+| `maxContextTokens` | 32000 | Upper bound for the estimate; `0` disables the cap |
 | `maxPending` | 200 | Upper bound on queued failures per agent |
 | `maxText` | 500 | Truncation for stored redacted text |
 | `dataDir` | `$DSH_HOME/dsh-fail-fix-pair` | Override the data directory |
@@ -71,6 +72,10 @@ size comes from, in order:
 2. a character estimate of `session.deriveMessages()` — Chinese character ≈ 1.5 tokens,
    English word ≈ 1.3 tokens;
 3. `fallbackContextTokens`.
+
+The measured value is capped by `maxContextTokens` (default 32000): a request cannot exceed
+the model's window, and without a cap a long session turns one interception into hundreds of
+thousands of tokens, which overstates the saving.
 
 Money is `tokens × price / 1e6`. Totals persist in `savings.json` and survive a restart.
 

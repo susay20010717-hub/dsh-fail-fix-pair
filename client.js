@@ -92,7 +92,11 @@ window.__ModuleLoader__.load({
       paired: { en: 'Fixes paired', zh: '已配对修复' },
       recent: { en: 'Latest', zh: '最近' },
       offline: { en: 'Host route unreachable', zh: '未连上 Host 数据' },
-      empty: { en: 'No repeat yet, watching…', zh: '还没有重复失败，正在观察…' },
+      empty: { en: 'No failures yet, watching…', zh: '还没有失败，正在观察…' },
+      pendingRepeats: {
+        en: 'Saw {n} failures, watching for a repeat',
+        zh: '已观察 {n} 次失败，等待是否重复',
+      },
       collapse: { en: 'Collapse', zh: '收起' },
       expand: { en: 'Show fail-fix pair', zh: '显示失败修复配对' },
       dragHint: { en: 'Drag to move', zh: '按住可拖动' },
@@ -295,6 +299,7 @@ window.__ModuleLoader__.load({
         }, [])
 
         const blocked = data && typeof data.interceptions === 'number' ? data.interceptions : 0
+        const failuresCount = data && typeof data.failures === 'number' ? data.failures : 0
         const pairedCount = data && typeof data.paired === 'number' ? data.paired : 0
         const logPath = data && typeof data.logPath === 'string' ? data.logPath : ''
         const savedTokens = data && typeof data.totalSavedTokens === 'number' ? data.totalSavedTokens : 0
@@ -377,7 +382,9 @@ window.__ModuleLoader__.load({
               h('div', { style: { ...MUTED, fontWeight: 400, marginTop: '1px' } },
                 fill(t('usdLine'), { usd: formatUsd(savedUsd) })),
             )
-            : t('empty')),
+            : failuresCount > 0
+              ? fill(t('pendingRepeats'), { n: failuresCount })
+              : t('empty')),
           h('div', {
             style: {
               marginTop: '9px',

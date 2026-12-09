@@ -37,6 +37,8 @@ const DEFAULTS = {
   denialTokenCost: 40,
   /** Context size assumed when the real one cannot be measured. */
   fallbackContextTokens: 8000,
+  /** Upper bound for the estimated context; 0 disables the cap. */
+  maxContextTokens: 32000,
   /** Override the data directory. */
   dataDir: '',
 }
@@ -301,7 +303,10 @@ export function apply(ctx, config = {}) {
   /** Per-interception saving: the context a retry would resend, minus our own prompt. */
   function savedTokensPerInterception(agent) {
     const measured = contextTokensFor(agent)
-    const context = measured > 0 ? measured : cfg.fallbackContextTokens
+    const raw = measured > 0 ? measured : cfg.fallbackContextTokens
+    // A request cannot exceed the model's window, so cap the estimate: without this a
+    // long session inflates one interception into hundreds of thousands of tokens.
+    const context = cfg.maxContextTokens > 0 ? Math.min(raw, cfg.maxContextTokens) : raw
     return Math.max(0, Math.round(context - cfg.denialTokenCost))
   }
 
