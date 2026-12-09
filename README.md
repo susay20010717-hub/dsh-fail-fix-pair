@@ -3,6 +3,8 @@
 Blocks a tool call that repeats arguments which just failed, and pairs each failure
 with the fix that resolved it.
 
+> 中文功能地图：[docs/FUNCTIONS.zh.md](docs/FUNCTIONS.zh.md)
+
 ## What it does
 
 - **Foreground.** `tools/pre-execute` denies a call whose arguments match a failure seen
