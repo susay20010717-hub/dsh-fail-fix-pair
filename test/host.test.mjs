@@ -163,6 +163,13 @@ await second.ready
 const view2 = second.snapshot()
 assert.ok(view2.paired >= 1, 'paired records loaded from disk')
 assert.ok(view2.failures >= view2.paired, `failures (${view2.failures}) >= paired (${view2.paired})`)
+// Interceptions live in savings.json, so a new process resumes the running total.
+assert.equal(view2.interceptions, 3, 'interceptions persisted across instances')
+// Bound is failures x maxDenials: one failure may be denied up to maxDenials times.
+assert.ok(
+  view2.interceptions <= view2.failures * 2,
+  `interceptions (${view2.interceptions}) <= failures x maxDenials (${view2.failures * 2})`,
+)
 
 await rm(dataDir, { recursive: true, force: true })
 console.log('host.test: all assertions passed')
