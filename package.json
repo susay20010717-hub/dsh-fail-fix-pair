@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-fail-fix-pair",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Blocks a tool call that repeats arguments which just failed, and pairs failures with the fix that resolved them.",

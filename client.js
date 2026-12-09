@@ -48,11 +48,20 @@ window.__ModuleLoader__.load({
     const T = {
       title: { en: 'Fail-fix pair', zh: '失败修复配对' },
       subtitle: { en: 'Local only · no model calls', zh: '仅本地运行 · 不调用模型' },
-      blocked: {
-        en: 'Blocked {n} wasted retries ≈ {n} rounds saved',
-        zh: '已为你阻断 {n} 次无效重试 ≈ 省下 {n} 轮请求',
-      },
       blockedShort: { en: 'Blocked {n}', zh: '已阻断 {n}' },
+      blockedOne: {
+        en: 'Blocked {n} wasted retries',
+        zh: '已为你阻断 {n} 次无效重试',
+      },
+      blockedTwo: {
+        en: '≈ {tokens} tokens saved (≈ ¥{cny})',
+        zh: '≈ 省下 {tokens} Token（约 ¥{cny}）',
+      },
+      usdLine: { en: '≈ ${usd}', zh: '≈ ${usd}' },
+      disclaimer: {
+        en: '* Conservative estimate from context length and API price',
+        zh: '* 基于上下文长度与 API 单价保守估算',
+      },
       failures: { en: 'Failures seen', zh: '已观察失败' },
       paired: { en: 'Fixes paired', zh: '已配对修复' },
       recent: { en: 'Latest', zh: '最近' },
@@ -117,9 +126,27 @@ window.__ModuleLoader__.load({
       return entry.zh ?? entry.en
     }
 
-    /** Fill `{n}` placeholders. */
-    function fill(template, n) {
-      return String(template).split('{n}').join(String(n))
+    /** Fill `{name}` placeholders from an object. */
+    function fill(template, vars) {
+      return String(template).replace(/\{(\w+)\}/g, (_, key) => (
+        vars[key] === undefined ? '' : String(vars[key])
+      ))
+    }
+
+    function formatNumber(value) {
+      const n = Number(value)
+      if (!Number.isFinite(n)) return '0'
+      return Math.round(n).toLocaleString('en-US')
+    }
+
+    function formatCny(value) {
+      const n = Number(value)
+      return Number.isFinite(n) ? n.toFixed(2) : '0.00'
+    }
+
+    function formatUsd(value) {
+      const n = Number(value)
+      return Number.isFinite(n) ? n.toFixed(3) : '0.000'
     }
 
     function createPanel(locale) {
@@ -155,6 +182,9 @@ window.__ModuleLoader__.load({
         const blocked = data && typeof data.interceptions === 'number' ? data.interceptions : 0
         const pairedCount = data && typeof data.paired === 'number' ? data.paired : 0
         const logPath = data && typeof data.logPath === 'string' ? data.logPath : ''
+        const savedTokens = data && typeof data.totalSavedTokens === 'number' ? data.totalSavedTokens : 0
+        const savedCny = data && typeof data.totalSavedCost === 'number' ? data.totalSavedCost : 0
+        const savedUsd = data && typeof data.totalSavedCostUsd === 'number' ? data.totalSavedCostUsd : 0
 
         if (!open) {
           return h('button', {
@@ -162,7 +192,7 @@ window.__ModuleLoader__.load({
             style: PILL,
             title: t('expand'),
             onClick: () => setOpen(true),
-          }, `${t('title')} · ${fill(t('blockedShort'), blocked)}`)
+          }, `${t('title')} · ${fill(t('blockedShort'), { n: blocked })}`)
         }
 
         const rows = [
@@ -195,7 +225,15 @@ window.__ModuleLoader__.load({
               background: 'var(--dsw-alias-bg-layer-2, rgba(43,111,143,.10))',
               fontWeight: 600,
             },
-          }, blocked > 0 ? fill(t('blocked'), blocked) : t('empty')),
+          }, blocked > 0
+            ? h('div', null,
+              h('div', null, fill(t('blockedOne'), { n: blocked })),
+              h('div', { style: { marginTop: '2px' } },
+                fill(t('blockedTwo'), { tokens: formatNumber(savedTokens), cny: formatCny(savedCny) })),
+              h('div', { style: { ...MUTED, fontWeight: 400, marginTop: '1px' } },
+                fill(t('usdLine'), { usd: formatUsd(savedUsd) })),
+            )
+            : t('empty')),
           h('div', {
             style: {
               marginTop: '9px',
@@ -213,8 +251,10 @@ window.__ModuleLoader__.load({
                 recent ? `${recent.tool}` : '—'),
             ),
             h('div', { style: { ...MUTED, marginTop: '7px' }, title: logPath },
-              fill(t('pairedHint'), pairedCount)),
+              fill(t('pairedHint'), { n: pairedCount })),
             h('div', { style: { ...MUTED, marginTop: '1px' } }, t('commandHint')),
+            h('div', { style: { ...MUTED, fontSize: '10px', opacity: 0.7, marginTop: '6px' } },
+              t('disclaimer')),
           ),
         )
       }

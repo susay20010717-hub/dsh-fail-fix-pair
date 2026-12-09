@@ -29,6 +29,14 @@ const DEFAULTS = {
   maxText: 500,
   /** Persist failures that never got paired (noisy; off by default). */
   recordUnpaired: false,
+  /** CNY per million input tokens (V4.1-Flash list price used for the estimate). */
+  cnyPerMillionTokens: 2,
+  /** USD per million input tokens, for the secondary display. */
+  usdPerMillionTokens: 0.28,
+  /** Tokens the denial prompt itself costs; subtracted from every save. */
+  denialTokenCost: 40,
+  /** Context size assumed when the real one cannot be measured. */
+  fallbackContextTokens: 8000,
   /** Override the data directory. */
   dataDir: '',
 }
@@ -90,6 +98,32 @@ function errorSignature(toolName, message) {
     .trim()
     .slice(0, 200)
   return `${toolName}::${cleaned}`
+}
+
+/**
+ * Character-based token estimate, used only when no token meter is available.
+ * Chinese character ≈ 1.5 tokens, English word ≈ 1.3 tokens.
+ */
+function estimateText(text) {
+  if (typeof text !== 'string' || text.length === 0) return 0
+  const cjkPattern = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af]/g
+  const cjk = text.match(cjkPattern)
+  const cjkCount = cjk ? cjk.length : 0
+  const rest = cjkCount > 0 ? text.replace(cjkPattern, ' ') : text
+  const words = rest.trim() ? rest.trim().split(/\s+/).length : 0
+  return Math.round(cjkCount * 1.5 + words * 1.3)
+}
+
+/** Sum the model-visible text and tool-call arguments of a message list. */
+function estimateTokensFromMessages(messages) {
+  let tokens = 0
+  for (const message of messages ?? []) {
+    for (const block of message?.content ?? []) {
+      if (typeof block?.text === 'string') tokens += estimateText(block.text)
+      else if (typeof block?.arguments === 'string') tokens += estimateText(block.arguments)
+    }
+  }
+  return tokens
 }
 
 /* ------------------------------------------------------------------ *
@@ -156,12 +190,14 @@ export function apply(ctx, config = {}) {
   const logFile = join(baseDir, 'pairs.jsonl')
   const saltFile = join(baseDir, 'salt')
   const identityFile = join(baseDir, 'identity.json')
+  const savingsFile = join(baseDir, 'savings.json')
 
   const stats = {
     interceptions: 0,
     failures: 0,
     paired: 0,
     records: 0,
+    savedTokens: 0,
     signature: '',
     startedAt: new Date().toISOString(),
     /** What the browser half reported: proves whether the client module loaded and rendered. */
@@ -199,6 +235,92 @@ export function apply(ctx, config = {}) {
     }
   }
   const baselineReady = loadBaseline()
+
+  /** Per-agent cache: `measure()` walks the whole surface, so reuse it within a step. */
+  const agentContextCache = new WeakMap()
+
+  /**
+   * Tokens a repeated request would resend, measured when possible.
+   * Preference: the mounted token meter, then a character estimate of the
+   * model-visible messages, then the configured default.
+   */
+  function measureContextTokens(agent) {
+    const session = agent && typeof agent === 'object' ? agent.session : undefined
+    if (!session) return 0
+    if (typeof agent === 'object' && agent !== null) {
+      const cached = agentContextCache.get(agent)
+      if (cached && Date.now() - cached.at < 1000) return cached.value
+    }
+
+    let value = 0
+    try {
+      // `tokenMeter` is mounted by dsh-base; optional, so look it up defensively.
+      const meter = typeof ctx.get === 'function' ? ctx.get('tokenMeter') : undefined
+      if (meter && typeof meter.measure === 'function') {
+        const measured = Number(meter.measure(session).totalTokens)
+        if (Number.isFinite(measured) && measured > 0) value = Math.round(measured)
+      }
+    } catch {
+      /* fall through to the character estimate */
+    }
+    if (value === 0) {
+      try {
+        if (typeof session.deriveMessages === 'function') {
+          value = estimateTokensFromMessages(session.deriveMessages())
+        }
+      } catch {
+        /* fall through to the configured default */
+      }
+    }
+    if (typeof agent === 'object' && agent !== null) {
+      agentContextCache.set(agent, { at: Date.now(), value })
+    }
+    return value
+  }
+  const contextTokensFor = measureContextTokens
+
+  /** Cumulative totals from earlier processes, so the card does not reset on restart. */
+  const savings = { interceptions: 0, savedTokens: 0, failures: 0 }
+  async function loadSavings() {
+    try {
+      const raw = JSON.parse(await readFile(savingsFile, 'utf8'))
+      if (Number.isFinite(raw.interceptions)) savings.interceptions = raw.interceptions
+      if (Number.isFinite(raw.savedTokens)) savings.savedTokens = raw.savedTokens
+      if (Number.isFinite(raw.failures)) savings.failures = raw.failures
+    } catch {
+      /* first run */
+    }
+  }
+  // Every paired record implies a failure, so the persisted log is a floor for the
+  // historical failure count. Without this, a restart showed failures < paired.
+  const savingsReady = (async () => {
+    await Promise.all([loadSavings(), baselineReady])
+    if (savings.failures < baseline.paired) savings.failures = baseline.paired
+  })()
+
+  /** Per-interception saving: the context a retry would resend, minus our own prompt. */
+  function savedTokensPerInterception(agent) {
+    const measured = contextTokensFor(agent)
+    const context = measured > 0 ? measured : cfg.fallbackContextTokens
+    return Math.max(0, Math.round(context - cfg.denialTokenCost))
+  }
+
+  function saveSavings() {
+    writeChain = writeChain.then(async () => {
+      try {
+        await savingsReady
+        await mkdir(baseDir, { recursive: true })
+        await writeFile(savingsFile, JSON.stringify({
+          interceptions: savings.interceptions + stats.interceptions,
+          savedTokens: savings.savedTokens + stats.savedTokens,
+          failures: savings.failures + stats.failures,
+        }), { mode: 0o600 })
+      } catch {
+        /* savings must never disturb the session */
+      }
+    })
+    return writeChain
+  }
 
   function note(kind, tool, detail) {
     stats.recent.push({ at: new Date().toISOString(), kind, tool, ...(detail ? { detail } : {}) })
@@ -314,6 +436,8 @@ export function apply(ctx, config = {}) {
       if (hit && Date.now() - hit.ts <= cfg.repeatWindowMs && hit.denied < cfg.maxDenials) {
         hit.denied += 1
         stats.interceptions += 1
+        stats.savedTokens += savedTokensPerInterception(exec.agent)
+        void saveSavings()
         note('intercepted', String(exec.name ?? '?'), hit.signature)
         return {
           kind: 'deny',
@@ -344,6 +468,7 @@ export function apply(ctx, config = {}) {
         const message = redact(String(result.error?.message ?? ''), cfg.maxText)
         const signature = errorSignature(toolName, message)
         stats.failures += 1
+        void saveSavings()
         state.recent.set(key, { signature, denied: 0, ts: now })
         state.pending.push({
           toolName,
@@ -389,7 +514,7 @@ export function apply(ctx, config = {}) {
     }
   })
 
-  const ready = Promise.all([ensureIdentity(), baselineReady])
+  const ready = Promise.all([ensureIdentity(), baselineReady, savingsReady])
   void ready
 
   const api = {
@@ -400,14 +525,18 @@ export function apply(ctx, config = {}) {
       return writeChain
     },
     snapshot() {
+      const totalSavedTokens = savings.savedTokens + stats.savedTokens
       return {
         enabled: true,
         logPath: logFile,
         startedAt: stats.startedAt,
-        interceptions: stats.interceptions,
-        failures: stats.failures,
+        interceptions: savings.interceptions + stats.interceptions,
+        failures: savings.failures + stats.failures,
         paired: baseline.paired + stats.paired,
         records: baseline.records + stats.records,
+        totalSavedTokens,
+        totalSavedCost: (totalSavedTokens * cfg.cnyPerMillionTokens) / 1e6,
+        totalSavedCostUsd: (totalSavedTokens * cfg.usdPerMillionTokens) / 1e6,
         signature: stats.signature,
         clientReports: stats.clientReports.slice(-10),
         recent: stats.recent.slice(-5),
@@ -481,6 +610,8 @@ export function apply(ctx, config = {}) {
               '失败修复配对 · 本地统计',
               '',
               `本次会话  已阻断 ${view.interceptions} · 已观察失败 ${view.failures}`,
+              `节省估算  ${view.totalSavedTokens.toLocaleString('en-US')} Token `
+                + `≈ ¥${view.totalSavedCost.toFixed(2)}（$${view.totalSavedCostUsd.toFixed(3)}）`,
               `配对库    ${report.total} 条记录（${report.paired} 条成对）`,
               `文件      ${report.logPath}`,
             ]

@@ -124,6 +124,12 @@ assert.equal(view.logPath, logPath)
 assert.equal(snapshot().logPath, logPath, 'module-level snapshot matches')
 assert.ok(view.recent.length > 0 && view.recent.every(e => typeof e.kind === 'string'))
 
+// 7b. Savings: with no measured context the fallback (8000) minus the prompt (40) applies.
+const perInterception = 8000 - 40
+assert.equal(view.totalSavedTokens, 3 * perInterception, 'saved tokens accumulate per interception')
+assert.ok(Math.abs(view.totalSavedCost - (3 * perInterception * 2) / 1e6) < 1e-12, 'CNY at 2 per million')
+assert.ok(Math.abs(view.totalSavedCostUsd - (3 * perInterception * 0.28) / 1e6) < 1e-12, 'USD shown too')
+
 const salt = (await readFile(join(dataDir, 'salt'), 'utf8')).trim()
 assert.equal(salt.length, 64, 'salt created')
 
@@ -145,6 +151,18 @@ const agg = await aggregate(logPath)
 assert.equal(agg.total, 1)
 assert.equal(agg.paired, 1)
 assert.equal(agg.errors[0].signature.includes('exit code 1'), true)
+
+// 11. A fresh instance on the same data directory must never report fewer
+// failures than pairs: every paired record implies a failure.
+const handlers2 = new Map()
+const second = apply(
+  { on(event, handler) { handlers2.set(event, handler); return () => {} }, inject() {} },
+  { dataDir, repeatWindowMs: 60_000, pairWindowMs: 60_000 },
+)
+await second.ready
+const view2 = second.snapshot()
+assert.ok(view2.paired >= 1, 'paired records loaded from disk')
+assert.ok(view2.failures >= view2.paired, `failures (${view2.failures}) >= paired (${view2.paired})`)
 
 await rm(dataDir, { recursive: true, force: true })
 console.log('host.test: all assertions passed')

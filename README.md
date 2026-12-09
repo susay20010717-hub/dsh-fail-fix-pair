@@ -51,6 +51,35 @@ statistics costs no tokens.
 | `pairWindowMs` | 1800000 | How long a success may still pair with an earlier failure |
 | `maxDenials` | 2 | Denials per call before the block lifts, so a transient fault cannot lock a call |
 | `recordUnpaired` | false | Also log failures that were never paired |
+| `cnyPerMillionTokens` | 2 | CNY per million input tokens used for the estimate |
+| `usdPerMillionTokens` | 0.28 | USD per million input tokens, shown beside the CNY figure |
+| `denialTokenCost` | 40 | Tokens the denial prompt itself costs, subtracted from each save |
+| `fallbackContextTokens` | 8000 | Context size assumed when the real one cannot be measured |
+| `maxPending` | 200 | Upper bound on queued failures per agent |
+| `maxText` | 500 | Truncation for stored redacted text |
+| `dataDir` | `$DSH_HOME/dsh-fail-fix-pair` | Override the data directory |
+
+## Savings estimate
+
+Every interception adds `context − denialTokenCost` tokens to a running total. The context
+size comes from, in order:
+
+1. `ctx.tokenMeter.measure(session).totalTokens` — the mounted token meter, which models the
+   prompt the next request would re-send (tool schemas included);
+2. a character estimate of `session.deriveMessages()` — Chinese character ≈ 1.5 tokens,
+   English word ≈ 1.3 tokens;
+3. `fallbackContextTokens`.
+
+Money is `tokens × price / 1e6`. Totals persist in `savings.json` and survive a restart.
+
+All three counters (`interceptions`, `failures`, `paired`) are cumulative and share one
+scope. Because only paired records reach the log by default, the historical failure count is
+seeded to at least the number of paired records — so the card can never report fewer failures
+than fixes.
+
+The number models **one avoided request**. The denial prompt stays in the context and is
+re-sent with every later request of that session, so for a long session with a small context
+the real saving is smaller than the displayed one. That is why the card labels it an estimate.
 
 ## Known limits
 
