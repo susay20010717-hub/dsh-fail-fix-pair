@@ -1,0 +1,6 @@
+- insert:
+    - id: dsh-fail-fix-pair
+      name: '@local/dsh-fail-fix-pair'
+      config:
+        repeatWindowMs: 300000
+        pairWindowMs: 1800000

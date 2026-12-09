@@ -1,0 +1,16 @@
+{
+  "meta": {
+    "title": "Fail-fix pair",
+    "description": "Blocks a tool call that repeats arguments which just failed, and pairs each failure with the fix that resolved it. Everything stays local; no model calls.",
+    "detail": "docs/DETAIL.md"
+  },
+  "panel": {
+    "title": "Fail-fix pair",
+    "subtitle": "Local only. No model calls.",
+    "intercepted": "Blocked repeats",
+    "failures": "Failures seen",
+    "paired": "Fixes paired",
+    "empty": "Watching tool calls. Nothing to report yet.",
+    "open": "Show details"
+  }
+}
