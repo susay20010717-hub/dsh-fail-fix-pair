@@ -44,24 +44,16 @@ dsh-fail-fix-pair/
 
 ---
 
-## 二、发布前的两处补充
+## 二、发布前已完成的补充
 
-**1. 补 LICENSE**（我无法替你决定版权归属，按需填）：
+**1. LICENSE**：`MIT License，Copyright (c) 2026 susay20010717-hub`，与 `package.json` 的
+`"license": "MIT"` 一致。
 
-```text
-MIT License
-
-Copyright (c) 2026 <你的名字或 ID>
-
-Permission is hereby granted, free of charge, ...
-```
-
-`package.json` 里我已经加了 `"license": "MIT"`，与文件保持一致即可。
-
-**2. 补 `.gitignore`**：
+**2. `.gitignore`**：
 
 ```gitignore
 node_modules/
+*.jsonl
 *.log
 .DS_Store
 Thumbs.db
